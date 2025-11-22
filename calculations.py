@@ -9,14 +9,13 @@ MARKET_RISK_PREMIUM = 0.05  # 5% ERP
 TERMINAL_GROWTH_RATE = 0.025  # 2.5% (GDP proxy)
 
 
-def calculate_owner_earnings(net_income: float, depreciation: float, capex: float) -> float:
+def calculate_owner_earnings(net_income: float, depreciation: float, capex: float, maintenance_capex_ratio: float = 1.0) -> float:
     """
     Buffett's Owner Earnings = Net Income + Depreciation - Maintenance CapEx.
-    We estimate Maintenance CapEx as 50% of Total CapEx for simplicity in this version,
-    or use the full CapEx if we want to be ultra-conservative (Free Cash Flow).
-    Let's use Free Cash Flow (Net Income + Dep - CapEx) as the base proxy.
+    Maintenance CapEx is estimated as Total CapEx * maintenance_capex_ratio.
+    Default ratio is 1.0 (100% of CapEx), which equals Free Cash Flow (conservative).
     """
-    return net_income + depreciation - capex
+    return net_income + depreciation - (capex * maintenance_capex_ratio)
 
 
 def calculate_wacc(beta: float, risk_free_rate: float, cost_of_debt: float, 
@@ -29,15 +28,17 @@ def calculate_wacc(beta: float, risk_free_rate: float, cost_of_debt: float,
     return max(wacc, 0.06)  # Floor WACC at 6% to be conservative
 
 
-def calculate_roic(net_income: float, equity: float, debt: float, cash: float) -> float:
+def calculate_roic(ebit: float, tax_rate: float, equity: float, debt: float, cash: float) -> float:
     """
     ROIC = NOPAT / Invested Capital
-    Simplified: Net Income / (Equity + Debt - Cash)
+    NOPAT = EBIT * (1 - Tax Rate)
+    Invested Capital = Equity + Debt - Cash
     """
+    nopat = ebit * (1 - tax_rate)
     invested_capital = equity + debt - cash
     if invested_capital == 0:
         return 0
-    return net_income / invested_capital
+    return nopat / invested_capital
 
 
 def calculate_reverse_dcf(current_price: float, fcf_per_share: float, wacc: float) -> float:

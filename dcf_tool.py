@@ -4,6 +4,7 @@ from calculations import (
     calculate_wacc, 
     calculate_roic, 
     calculate_reverse_dcf,
+    calculate_owner_earnings,
     TERMINAL_GROWTH_RATE
 )
 
@@ -72,9 +73,10 @@ def monte_carlo_simulation(fcf: float, base_growth: float, base_wacc: float, sha
 
 
 
-def get_valuation(ticker: str) -> dict:
+def get_valuation(ticker: str, maintenance_capex_ratio: float = 1.0) -> dict:
     """
     Main entry point for the agent tool.
+    maintenance_capex_ratio: Portion of CapEx considered 'Maintenance' (default 1.0 = 100%).
     """
     data = fetch_financial_data(ticker)
     if not data:
@@ -88,8 +90,16 @@ def get_valuation(ticker: str) -> dict:
     debt_weight = data['total_debt'] / total_capital if total_capital > 0 else 0.0
     
     # Assumptions
-    # Estimate cost of debt as 5% (simplified) or interest_expense/debt if we had it.
-    cost_of_debt = 0.05 
+    # Calculate Cost of Debt dynamically
+    if data['total_debt'] > 0:
+        cost_of_debt = data['interest_expense'] / data['total_debt']
+        # Sanity check: Cost of debt shouldn't be lower than risk-free rate usually, 
+        # but can happen if interest is capitalized or low rate debt. 
+        # Let's cap it at a reasonable spread if it seems too low (e.g. < 1%)
+        if cost_of_debt < 0.01: 
+             cost_of_debt = rf_rate + 0.015 # Fallback to RF + 1.5%
+    else:
+        cost_of_debt = 0.0 # No debt
     
     wacc = calculate_wacc(data['beta'], rf_rate, cost_of_debt, data['tax_rate'], equity_weight, debt_weight)
     
@@ -97,20 +107,25 @@ def get_valuation(ticker: str) -> dict:
     # For this tool, we'll default to 5% base case.
     base_growth_rate = 0.05
     
+    # Recalculate Owner Earnings with the specific ratio
+    # Note: data['free_cash_flow'] currently uses default ratio 1.0 from data_provider.
+    # We recalculate here to respect the user input.
+    owner_earnings = calculate_owner_earnings(data['net_income'], data['depreciation'], data['capex'], maintenance_capex_ratio)
+    
     # 1. Base Case DCF
-    intrinsic_value = calculate_intrinsic_value(data['free_cash_flow'], base_growth_rate, wacc, data['shares_outstanding'])
+    intrinsic_value = calculate_intrinsic_value(owner_earnings, base_growth_rate, wacc, data['shares_outstanding'])
     
     # 2. Margin of Safety
     margin_of_safety = (intrinsic_value - data['current_price']) / intrinsic_value
     
     # 3. Advanced Metrics
-    roic = calculate_roic(data['net_income'], data['stockholders_equity'], data['total_debt'], data['cash_and_equivalents'])
+    roic = calculate_roic(data['ebit'], data['tax_rate'], data['stockholders_equity'], data['total_debt'], data['cash_and_equivalents'])
     
     fcf_per_share = data['free_cash_flow'] / data['shares_outstanding']
     implied_growth = calculate_reverse_dcf(data['current_price'], fcf_per_share, wacc)
     
     # 4. Monte Carlo
-    mc_results = monte_carlo_simulation(data['free_cash_flow'], base_growth_rate, wacc, data['shares_outstanding'])
+    mc_results = monte_carlo_simulation(owner_earnings, base_growth_rate, wacc, data['shares_outstanding'])
     
     # Recommendation
     rec = "HOLD"
